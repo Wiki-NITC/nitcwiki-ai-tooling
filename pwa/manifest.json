@@ -1,0 +1,26 @@
+{
+  "name": "NITC Wiki",
+  "short_name": "Wiki NITC",
+  "description": "Ask questions about the NITC Wiki using AI",
+  "start_url": "/mobile/pwa/index.html",
+  "scope": "/mobile/pwa/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0066cc",
+  "background_color": "#ffffff",
+  "categories": ["education", "reference"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
