@@ -1,98 +1,126 @@
-# NITC Wiki PWA — Mobile App
+# NITC Wiki PWA
 
-A mobile-friendly Progressive Web App for the [NITC Wiki](https://wiki.fosscell.org).
-
-Ask questions about the wiki using AI, search pages, browse content — all from your phone.
+A Progressive Web App for interacting with the [NITC Wiki](https://wiki.fosscell.org) through AI chat, search, and direct editing — all from your browser, no backend required.
 
 ## Features
 
-- **AI Chat** — Ask questions in natural language. The AI searches and reads the wiki to answer.
+- **AI Chat** — Ask questions in natural language. The AI has 15 tools to read, search, and edit the wiki.
 - **Wiki Reader** — Search and browse wiki pages in a mobile-optimized view.
-- **Settings** — Configure your AI provider (OpenRouter, Groq, OpenAI, etc.) and bot password for editing.
+- **Write support** — Create, edit, delete, and rename pages through AI or manually.
 - **Installable** — Add to home screen, works offline (cached assets).
 
-## Quick Start (for users)
+## AI Tools
 
-1. Open **https://fosscell.github.io/wiki-mcp/mobile/pwa/** (or wherever it's hosted)
-2. Tap **Settings** and enter your AI API key
-   - Get a free key from [OpenRouter](https://openrouter.ai) ($1 free credit, no phone required)
-   - Or use [Groq](https://console.groq.com) (free tier, fast)
-   - Or any OpenAI-compatible API (OpenAI, Together, DeepSeek, etc.)
+The PWA exposes the following tools to the AI model via OpenAI-compatible function calling:
+
+### Read tools
+| Tool | Description |
+|---|---|
+| `wiki_search` | Full-text search across wiki pages |
+| `get_page` | Rendered text content of a page |
+| `get_page_wikitext` | Raw wikitext with templates and tables |
+| `get_page_history` | Revision history with editors and timestamps |
+| `get_links_here` | Pages that link to a given page |
+| `get_recent_changes` | Recent edits across the entire wiki |
+| `get_site_info` | Wiki metadata, statistics, and extensions |
+| `get_file_info` | File metadata (images, PDFs, etc.) |
+| `parse_wikitext` | Preview wikitext as rendered HTML |
+| `cargo_query` | Query structured Cargo database tables |
+| `list_category` | List pages in a wiki category |
+
+### Write tools
+| Tool | Description |
+|---|---|
+| `edit_page` | Update an existing wiki page |
+| `create_page` | Create a new wiki page |
+| `delete_page` | Delete a wiki page |
+| `move_page` | Rename a wiki page |
+
+## Quick Start
+
+1. Open the hosted PWA
+2. Tap **Settings** and enter your AI API credentials:
+   - **API Base URL** — any OpenAI-compatible endpoint (e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`)
+   - **API Key** — your key for that provider
+   - **Model** — any model ID (try `openrouter/free` for auto-routing to available free models on OpenRouter)
 3. Start asking questions!
-4. (Optional) Add a bot password in Settings to enable editing
-5. Install to home screen: share menu → "Add to Home Screen"
+4. (Optional) Set bot credentials in Settings to enable editing
 
-## Deploy (for admins)
+### Local models (Ollama)
 
-### Option 1: GitHub Pages (free, recommended)
+Run a model locally and point the PWA at it:
 
 ```bash
-# Push the repo, then in GitHub repo Settings → Pages:
-# Source: Deploy from branch
-# Branch: main
-# Folder: /mobile/pwa
+ollama pull gemma4:e4b     # 10 GB — decent function calling
+ollama pull llama3.2:3b    # 2 GB — lightweight
+ollama pull qwen2.5:7b     # 4.7 GB — good general purpose
 ```
 
-Your PWA will be live at `https://<username>.github.io/<repo>/mobile/pwa/`.
+Then set **API Base URL** to `http://localhost:11434/v1`, turn **Ollama Mode OFF**, and set the model name.
 
-### Option 2: Cloudflare Pages (free)
+## Deploy
+
+### Option 1: GitHub Pages
 
 ```bash
-# Connect your repo → Framework: None → Root directory: mobile/pwa
+# Settings → Pages → Deploy from branch → main, folder /mobile/pwa
+```
+
+### Option 2: Cloudflare Pages
+
+```bash
+# Connect repo → Framework: None → Root directory: mobile/pwa
 ```
 
 ### Option 3: Any static host
 
-Just serve the `mobile/pwa/` directory. No server-side processing needed.
+Serve the `mobile/pwa/` directory. No server-side processing needed.
 
-## CORS Proxy (for NVIDIA API users)
+## CORS Proxy
 
-Some AI providers (like NVIDIA) block browser CORS requests. If you get a CORS error, deploy the included Cloudflare Worker:
+Some AI providers block browser CORS requests. If you get a CORS error, deploy the included Cloudflare Worker:
 
 ```bash
 cd mobile/pwa/deploy
-npm install -g wrangler
-wrangler deploy
+npx wrangler deploy
 ```
 
-Then in PWA **Settings → CORS Proxy**, set it to: `https://nitc-wiki-api.<your-name>.workers.dev`
+Then in **Settings → Proxy URL**, set it to your worker URL.
 
-This single proxy handles:
-- **AI API calls** — routes through the worker to add CORS headers
-- **Wiki edits** — forwards POST requests for page editing
-
-Without the proxy, OpenRouter and Groq work directly. NVIDIA needs the proxy.
+The proxy handles:
+- **AI API calls** — adds CORS headers to forwarded requests
+- **Wiki edits** — forwards POST requests for page writing
 
 ## How it works
 
 The PWA is a static site. It calls the MediaWiki API directly from your browser:
 
 - **Reads**: JSONP (`format=json&callback=fn`) — works from any origin, no CORS needed
-- **Edits**: Optional Cloudflare Worker proxy — forwards POST requests with CORS headers
-- **AI**: Your API key stored in `localStorage`, sent directly to your chosen provider
-- **No backend**: The PWA has zero server-side code. It's just HTML/CSS/JS.
+- **Edits**: POST via proxy (Cloudflare Worker) — the wiki doesn't set CORS headers
+- **AI**: Your API key stays in `localStorage`, sent directly to your chosen provider
+- **Tool loop**: The AI model calls tools, the browser executes them, and results are fed back to the model — all client-side
 
 ## File Structure
 
 ```
 mobile/pwa/
-├── index.html         # App shell
-├── manifest.json       # PWA manifest
-├── sw.js               # Service worker
-├── icons/              # App icons
-├── css/style.css       # Mobile-first styles
+├── index.html            # App shell
+├── manifest.json          # PWA manifest
+├── sw.js                  # Service worker (caches assets)
+├── icons/                 # App icons
+├── css/style.css          # Mobile-first dark-mode styles
 ├── js/
-│   ├── app.js          # Router and init
-│   ├── wiki-api.js     # MediaWiki API client (JSONP)
-│   ├── ai-orchestrator.js  # AI function-calling loop
-│   ├── settings.js     # localStorage wrapper
+│   ├── app.js             # Hash-based router + theme
+│   ├── wiki-api.js        # MediaWiki API client (JSONP reads, POST writes)
+│   ├── ai-orchestrator.js # Function-calling loop with 15 tool definitions
+│   ├── settings.js        # localStorage-backed settings
 │   └── views/
-│       ├── chat.js     # Chat UI
-│       ├── reader.js   # Wiki reader
-│       └── settings.js # Settings form
+│       ├── chat.js        # Chat UI with streaming, tool result display
+│       ├── reader.js      # Wiki reader view
+│       └── settings.js    # Settings form
 └── deploy/
-    ├── worker.js       # Optional Cloudflare Worker
-    └── wrangler.toml   # Worker config
+    ├── worker.js          # Cloudflare Worker for CORS proxy
+    └── wrangler.toml      # Worker configuration
 ```
 
 ## Tech Stack
@@ -100,4 +128,4 @@ mobile/pwa/
 - **HTML/CSS/JS** — no build tools, no frameworks
 - **Marked.js** (CDN) — markdown rendering
 - **MediaWiki API** — JSONP for reads, POST (via proxy) for writes
-- **OpenAI-compatible API** — any provider (OpenRouter, Groq, OpenAI, etc.)
+- **OpenAI-compatible API** — any provider that speaks the chat completions format
