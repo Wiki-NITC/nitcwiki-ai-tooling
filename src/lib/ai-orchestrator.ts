@@ -304,7 +304,7 @@ async function* ask(history: HistoryMsg[], settings: ReturnType<typeof Settings.
     body = {
       model: settings.model || 'openai/gpt-4o-mini',
       messages,
-      tools: TOOLS,
+      tools: TOOLS.map((t) => ({ type: 'function', function: t })),
       tool_choice: 'auto',
       stream: true,
     }
