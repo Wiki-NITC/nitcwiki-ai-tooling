@@ -88,7 +88,6 @@ Then set **API Base URL** to `http://localhost:11434/v1`, turn **Ollama Mode ON*
 ## Development & Deploy
 
 ```bash
-cd pwa
 npm install
 npm run dev        # local dev server
 npm run build      # static output in dist/
@@ -108,26 +107,26 @@ The PWA is a static site (Vite + `hono/jsx/dom`). Everything runs client-side:
 ## File Structure
 
 ```
-pwa/
-├── index.html               # Vite entry
+/                       # repo root = app root
+├── index.html          # Vite entry
 ├── package.json
-├── vite.config.ts           # esbuild jsxImportSource: hono/jsx/dom
+├── vite.config.ts      # esbuild jsxImportSource: hono/jsx/dom
 ├── public/
-│   ├── manifest.json        # PWA manifest (scope/start_url = "/")
-│   └── icons/               # App icons
+│   ├── manifest.json   # PWA manifest (scope/start_url = "/")
+│   └── icons/          # App icons
 └── src/
-    ├── main.tsx             # render(<App/>, #root)
-    ├── app.tsx              # hash router + nav (chat / reader / settings)
-    ├── style.css            # Mobile-first dark-mode styles
+    ├── main.tsx        # render(<App/>, #root)
+    ├── app.tsx         # hash router + nav (chat / reader / settings)
+    ├── style.css       # Mobile-first dark-mode styles
     ├── lib/
-    │   ├── wiki-api.ts      # MediaWiki client: JSONP reads, CORS login/write flow
+    │   ├── wiki-api.ts # MediaWiki client: JSONP reads, CORS login/write flow
     │   ├── ai-orchestrator.ts # Streaming function-calling loop, 15 tools
-    │   ├── settings.ts      # localStorage-backed settings
-    │   └── ui.ts            # Toast, theme, hash-param helpers
+    │   ├── settings.ts # localStorage-backed settings
+    │   └── ui.ts       # Toast, theme, hash-param helpers
     └── components/
-        ├── Chat.tsx         # Chat UI with incremental streaming + tool results
-        ├── Reader.tsx       # Wiki reader view
-        └── Settings.tsx     # Settings form
+        ├── Chat.tsx    # Chat UI with incremental streaming + tool results
+        ├── Reader.tsx  # Wiki reader view
+        └── Settings.tsx # Settings form
 ```
 
 ## Tech Stack
