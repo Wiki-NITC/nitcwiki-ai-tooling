@@ -1,13 +1,37 @@
 # NITC Wiki PWA
 
-A Progressive Web App for interacting with the [NITC Wiki](https://wiki.fosscell.org) through AI chat, search, and direct editing — all from your browser, no backend required.
+A Progressive Web App for interacting with the [NITC Wiki](https://wiki.fosscell.org) through AI chat, search, and direct editing — a fully static, client-side app. There is no backend: everything runs in your browser.
 
 ## Features
 
 - **AI Chat** — Ask questions in natural language. The AI has 15 tools to read, search, and edit the wiki.
 - **Wiki Reader** — Search and browse wiki pages in a mobile-optimized view.
-- **Write support** — Create, edit, delete, and rename pages through AI or manually.
-- **Installable** — Add to home screen, works offline (cached assets).
+- **Write support** — Create, edit, delete, and rename pages through AI using BotPasswords login.
+- **Installable** — Add to home screen.
+
+## Wiki server prerequisites (for editing — blocking)
+
+The app is served from its own Pages domain, so every authenticated MediaWiki call is
+cross-origin. **Writes do not work until these are applied in the wiki's
+`LocalSettings.php`:**
+
+1. `$wgCrossSiteAJAXdomains` must include the Pages origin(s):
+   ```php
+   $wgCrossSiteAJAXdomains = [
+       'nitc-wiki.pages.dev',        // production domain (adjust to actual)
+       '*.nitc-wiki.pages.dev',      // preview deployments, if desired
+   ];
+   ```
+   **Status: NOT configured** (verified 2026-08-23 — every external origin gets
+   `mediawiki-cors-rejection: Origin mismatch` from api.php).
+2. `$wgCookieSameSite = 'None';` — without this the login session cookie is not sent on
+   cross-origin `fetch` calls.
+   **Status: NOT configured** (verified 2026-08-23 — session cookie is set without any
+   `SameSite` attribute, so browsers default to Lax).
+3. HTTPS-only wiki (`$wgForceHTTPS`) — required for `SameSite=None` cookies to be honored.
+   **Status: satisfied** (wiki serves HTTPS-only; session cookie already carries `Secure`).
+
+Reads are unaffected: they use JSONP and need no server config.
 
 ## AI Tools
 
@@ -40,11 +64,14 @@ The PWA exposes the following tools to the AI model via OpenAI-compatible functi
 
 1. Open the hosted PWA
 2. Tap **Settings** and enter your AI API credentials:
-   - **API Base URL** — any OpenAI-compatible endpoint (e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`)
+   - **API Base URL** — any CORS-enabled OpenAI-compatible endpoint (e.g. `https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`)
    - **API Key** — your key for that provider
-   - **Model** — any model ID (try `openrouter/free` for auto-routing to available free models on OpenRouter)
+   - **Model** — any model ID
 3. Start asking questions!
 4. (Optional) Set bot credentials in Settings to enable editing
+
+> Note: providers that block browser CORS requests (e.g. NVIDIA NIM) cannot be used —
+> there is no relay anymore. OpenRouter, Groq, and local Ollama work directly.
 
 ### Local models (Ollama)
 
@@ -56,76 +83,57 @@ ollama pull llama3.2:3b    # 2 GB — lightweight
 ollama pull qwen2.5:7b     # 4.7 GB — good general purpose
 ```
 
-Then set **API Base URL** to `http://localhost:11434/v1`, turn **Ollama Mode OFF**, and set the model name.
+Then set **API Base URL** to `http://localhost:11434/v1`, turn **Ollama Mode ON**, and set the model name.
 
-## Deploy
-
-### Option 1: GitHub Pages
+## Development & Deploy
 
 ```bash
-# Settings → Pages → Deploy from branch → main, folder /mobile/pwa
+cd pwa
+npm install
+npm run dev        # local dev server
+npm run build      # static output in dist/
+npx wrangler pages deploy dist   # or connect the repo in the Cloudflare dashboard:
+                                 # Framework: Vite → build `npm run build`, output `dist`
 ```
-
-### Option 2: Cloudflare Pages
-
-```bash
-# Connect repo → Framework: None → Root directory: mobile/pwa
-```
-
-### Option 3: Any static host
-
-Serve the `mobile/pwa/` directory. No server-side processing needed.
-
-## CORS Proxy
-
-Some AI providers block browser CORS requests. If you get a CORS error, deploy the included Cloudflare Worker:
-
-```bash
-cd mobile/pwa/deploy
-npx wrangler deploy
-```
-
-Then in **Settings → Proxy URL**, set it to your worker URL.
-
-The proxy handles:
-- **AI API calls** — adds CORS headers to forwarded requests
-- **Wiki edits** — forwards POST requests for page writing
 
 ## How it works
 
-The PWA is a static site. It calls the MediaWiki API directly from your browser:
+The PWA is a static site (Vite + `hono/jsx/dom`). Everything runs client-side:
 
-- **Reads**: JSONP (`format=json&callback=fn`) — works from any origin, no CORS needed
-- **Edits**: POST via proxy (Cloudflare Worker) — the wiki doesn't set CORS headers
-- **AI**: Your API key stays in `localStorage`, sent directly to your chosen provider
-- **Tool loop**: The AI model calls tools, the browser executes them, and results are fed back to the model — all client-side
+- **Reads**: JSONP (`format=json&callback=fn`) against the MediaWiki API — works from any origin, no CORS needed
+- **Writes**: real MediaWiki CORS flow — login token → `action=login` with BotPasswords → CSRF token → write action, all with `origin=<app origin>` and `credentials: 'include'` (requires the wiki-side config above)
+- **AI**: streaming chat completions straight from the browser to the provider; your API key stays in `localStorage`
+- **Tool loop**: the model calls tools, the browser executes them, results are fed back — no server involved
 
 ## File Structure
 
 ```
-mobile/pwa/
-├── index.html            # App shell
-├── manifest.json          # PWA manifest
-├── sw.js                  # Service worker (caches assets)
-├── icons/                 # App icons
-├── css/style.css          # Mobile-first dark-mode styles
-├── js/
-│   ├── app.js             # Hash-based router + theme
-│   ├── wiki-api.js        # MediaWiki API client (JSONP reads, POST writes)
-│   ├── ai-orchestrator.js # Function-calling loop with 15 tool definitions
-│   ├── settings.js        # localStorage-backed settings
-│   └── views/
-│       ├── chat.js        # Chat UI with streaming, tool result display
-│       ├── reader.js      # Wiki reader view
-│       └── settings.js    # Settings form
-└── deploy/
-    ├── worker.js          # Cloudflare Worker for CORS proxy
-    └── wrangler.toml      # Worker configuration
+pwa/
+├── index.html               # Vite entry
+├── package.json
+├── vite.config.ts           # esbuild jsxImportSource: hono/jsx/dom
+├── public/
+│   ├── manifest.json        # PWA manifest (scope/start_url = "/")
+│   └── icons/               # App icons
+└── src/
+    ├── main.tsx             # render(<App/>, #root)
+    ├── app.tsx              # hash router + nav (chat / reader / settings)
+    ├── style.css            # Mobile-first dark-mode styles
+    ├── lib/
+    │   ├── wiki-api.ts      # MediaWiki client: JSONP reads, CORS login/write flow
+    │   ├── ai-orchestrator.ts # Streaming function-calling loop, 15 tools
+    │   ├── settings.ts      # localStorage-backed settings
+    │   └── ui.ts            # Toast, theme, hash-param helpers
+    └── components/
+        ├── Chat.tsx         # Chat UI with incremental streaming + tool results
+        ├── Reader.tsx       # Wiki reader view
+        └── Settings.tsx     # Settings form
 ```
 
 ## Tech Stack
 
-- **HTML/CSS/JS** — no build tools, no frameworks
-- **Marked.js** (CDN) — markdown rendering
-- **MediaWiki API** — JSONP for reads, POST (via proxy) for writes
-- **OpenAI-compatible API** — any provider that speaks the chat completions format
+- **Vite + TypeScript** — bundler/build
+- **hono/jsx/dom** — UI runtime (hooks from `hono/jsx`, `render` from `hono/jsx/dom`)
+- **Marked.js** (bundled) — markdown rendering
+- **MediaWiki API** — JSONP for reads, authenticated CORS for writes
+- **OpenAI-compatible API** — any CORS-enabled provider that speaks the chat completions format
