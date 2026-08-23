@@ -54,9 +54,15 @@ export default function Reader() {
   }
 
   // Deep link: #reader&title=Some%20Page
+  // Re-checks on every hashchange so links work while Reader is already open.
   useEffect(() => {
-    const title = getHashParam('title')
-    if (title) openPage(title)
+    const onHashChange = () => {
+      const title = getHashParam('title')
+      if (title && title !== page?.title) openPage(title)
+    }
+    onHashChange()
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
   return (

@@ -36,6 +36,7 @@ export default function Chat() {
   const [messages, setMessages] = useState<DisplayMsg[]>([])
   const [processing, setProcessing] = useState(false)
   const [streamingText, setStreamingText] = useState<string | null>(null)
+  const [thinkingText, setThinkingText] = useState<string | null>(null)
   const [inputValue, setInputValue] = useState('')
   const historyRef = useRef<HistoryMsg[]>([])
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -44,7 +45,7 @@ export default function Chat() {
   useEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [messages, streamingText, processing])
+  }, [messages, streamingText, thinkingText, processing])
 
   function adjustInput() {
     const input = inputRef.current
@@ -58,18 +59,26 @@ export default function Chat() {
     const settings = Settings.getAll()
     const events: StreamEvent[] = []
     let text = ''
+    let reasoning = ''
 
-    setStreamingText('')
+    setStreamingText(null)
+    setThinkingText('')
     try {
       for await (const event of AIOrchestrator.ask(history, settings)) {
         events.push(event)
-        if (event.type === 'text') {
+        if (event.type === 'reasoning') {
+          reasoning += event.content
+          setThinkingText(reasoning)
+        } else if (event.type === 'text') {
+          // Real content started; collapse the reasoning preview.
+          if (reasoning) setThinkingText(null)
           text += event.content
           setStreamingText(text)
         }
       }
     } finally {
       setStreamingText(null)
+      setThinkingText(null)
     }
 
     if (text) {
@@ -114,8 +123,10 @@ export default function Chat() {
           })),
         ])
 
-        // Follow-up answer over the tool results.
-        await streamAnswer(history.concat([{ role: 'user', content: FOLLOW_UP_PROMPT }]))
+        // Follow-up answer over the tool results. Pushed into the real
+        // history so both the prompt and the grounded answer persist.
+        history.push({ role: 'user', content: FOLLOW_UP_PROMPT })
+        await streamAnswer(history)
       }
     } catch (err) {
       setStreamingText(null)
@@ -138,7 +149,7 @@ export default function Chat() {
   }
 
   const sendDisabled = processing || !inputValue.trim()
-  const showTyping = processing && streamingText === null
+  const showTyping = processing && streamingText === null && thinkingText === null
 
   return (
     <div class="chat-page">
@@ -184,6 +195,14 @@ export default function Chat() {
           <div class="msg msg-assistant typing">
             <div class="msg-content">
               <span class="dots"><span>.</span><span>.</span><span>.</span></span>
+            </div>
+          </div>
+        )}
+
+        {thinkingText !== null && (
+          <div class="msg msg-assistant">
+            <div class="msg-content">
+              <p class="thinking">{thinkingText}</p>
             </div>
           </div>
         )}

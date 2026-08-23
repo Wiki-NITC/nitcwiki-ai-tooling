@@ -18,6 +18,7 @@ export interface ToolCall {
 
 export type StreamEvent =
   | { type: 'text'; content: string }
+  | { type: 'reasoning'; content: string }
   | { type: 'tool_calls_complete'; tool_calls: ToolCall[] }
 
 export type HistoryMsg =
@@ -306,16 +307,8 @@ async function callTool(rawName: string, args: any): Promise<any> {
   const name = rawName.replace(/-/g, '_')
   switch (name) {
     case 'wiki_search':
-    case 'search_wiki': {
-      const results = await WikiAPI.searchPages(args.query, args.limit || 10)
-      if (results.length > 0) {
-        const wt = await WikiAPI.getPageWikitext(results[0].title).catch(() => null)
-        if (wt) {
-          results[0]._pageContent = wt
-        }
-      }
-      return results
-    }
+    case 'search_wiki':
+      return await WikiAPI.searchPages(args.query, args.limit || 10)
     case 'get_page':
       return await WikiAPI.getPage(args.title)
     case 'get_page_wikitext':
@@ -384,11 +377,8 @@ For reads: search, then call get_page or get_page_wikitext on the most relevant 
 For writes (edit_page, create_page, delete_page, move_page): first read the page, make your change, then call the write tool. Confirm the result.
 Always cite the wiki page title as your source. If a search returns no results, try different terms. If you cannot find information, say so honestly.`
 
-function buildMessages(history: HistoryMsg[], isOllama: boolean) {
-  const prompt = isOllama
-    ? 'You are a helpful assistant for the NITC Wiki (National Institute of Technology Calicut). Answer questions concisely from your knowledge.'
-    : SYSTEM_PROMPT
-  const msgs: any[] = [{ role: 'system', content: prompt }]
+function buildMessages(history: HistoryMsg[]) {
+  const msgs: any[] = [{ role: 'system', content: SYSTEM_PROMPT }]
   for (const m of history) {
     if (m.role === 'user') msgs.push({ role: 'user', content: m.content })
     else if (m.role === 'assistant') {
@@ -409,37 +399,20 @@ function buildMessages(history: HistoryMsg[], isOllama: boolean) {
 }
 
 async function* ask(history: HistoryMsg[], settings: ReturnType<typeof Settings.getAll>): AsyncGenerator<StreamEvent> {
-  const isOllama = settings.ollamaMode
-  const messages = buildMessages(history, isOllama)
+  const messages = buildMessages(history)
 
-  let targetUrl: string
-  let body: Record<string, unknown>
-  let headers: Record<string, string>
+  // Single OpenAI-compatible path for all providers. Local Ollama exposes the
+  // same wire format at http://localhost:11434/v1 — use that as the base URL.
+  const targetUrl = settings.apiBaseUrl.replace(/\/+$/, '') + '/chat/completions'
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (settings.apiKey) headers['Authorization'] = 'Bearer ' + settings.apiKey
 
-  if (isOllama) {
-    const base = settings.apiBaseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')
-    targetUrl = base + '/api/chat'
-    body = {
-      model: settings.model || 'gemma4:e4b',
-      messages,
-      stream: true,
-    }
-    headers = { 'Content-Type': 'application/json' }
-  } else {
-    body = {
-      model: settings.model || 'openai/gpt-4o-mini',
-      messages,
-      tools: TOOLS.map((t) => ({ type: 'function', function: t })),
-      tool_choice: 'auto',
-      stream: true,
-    }
-
-    // Direct fetch to the provider — providers that block browser CORS are
-    // unsupported in this build (no relay exists anymore).
-    targetUrl = settings.apiBaseUrl.replace(/\/+$/, '') + '/chat/completions'
-
-    headers = { 'Content-Type': 'application/json' }
-    if (settings.apiKey) headers['Authorization'] = 'Bearer ' + settings.apiKey
+  const body = {
+    model: settings.model || 'openai/gpt-4o-mini',
+    messages,
+    tools: TOOLS.map((t) => ({ type: 'function', function: t })),
+    tool_choice: 'auto',
+    stream: true,
   }
 
   const res = await fetch(targetUrl, { method: 'POST', headers, body: JSON.stringify(body) })
@@ -449,11 +422,52 @@ async function* ask(history: HistoryMsg[], settings: ReturnType<typeof Settings.
     throw new Error('API error ' + res.status + ': ' + text.slice(0, 200))
   }
 
+  const parseChunk = (payload: string): StreamEvent[] => {
+    const out: StreamEvent[] = []
+    try {
+      const chunk = JSON.parse(payload)
+      const choice = chunk.choices?.[0]
+      const delta = choice?.delta
+      if (delta) {
+        // Thinking models (e.g. gemma4) emit reasoning before content; surface
+        // it so the UI can show progress instead of dead air.
+        if (delta.reasoning) out.push({ type: 'reasoning', content: delta.reasoning })
+        if (delta.tool_calls) {
+          for (const tc of delta.tool_calls) {
+            const idx = tc.index as number
+            if (!toolCallsAccum[idx]) {
+              toolCallsAccum[idx] = { id: '', function: { name: '', arguments: '' } }
+            }
+            if (tc.id) toolCallsAccum[idx].id = tc.id
+            if (tc.function) {
+              if (tc.function.name) toolCallsAccum[idx].function.name += tc.function.name
+              if (tc.function.arguments) toolCallsAccum[idx].function.arguments += tc.function.arguments
+            }
+          }
+        }
+        if (delta.content) out.push({ type: 'text', content: delta.content })
+      }
+      if (choice?.finish_reason === 'tool_calls') finishedToolCalls = true
+    } catch {
+      // skip malformed chunks
+    }
+    return out
+  }
+
   const reader = res.body!.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let dataField = ''
   const toolCallsAccum: Record<number, ToolCall> = {}
   let finishedToolCalls = false
+
+  const flushEvent = function* (): Generator<StreamEvent> {
+    const payload = dataField.trim()
+    dataField = ''
+    if (!payload) return
+    if (payload === '[DONE]') return
+    yield* parseChunk(payload)
+  }
 
   while (true) {
     const { done, value } = await reader.read()
@@ -463,64 +477,28 @@ async function* ask(history: HistoryMsg[], settings: ReturnType<typeof Settings.
     const lines = buffer.split('\n')
     buffer = lines.pop() || ''
 
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed) continue
-
-      // Parse line — OpenAI uses "data: " prefix, Ollama sends raw JSON
-      let payload: string
-      if (isOllama) {
-        payload = trimmed
-      } else {
-        if (!trimmed.startsWith('data: ')) continue
-        payload = trimmed.slice(6).trim()
-        if (payload === '[DONE]') {
-          if (finishedToolCalls) {
-            yield { type: 'tool_calls_complete', tool_calls: Object.values(toolCallsAccum) }
-          }
-          return
-        }
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\r$/, '')
+      if (line === '') {
+        // Blank line ends an SSE event; dispatch what we accumulated.
+        yield* flushEvent()
+        continue
       }
-
-      try {
-        const chunk = JSON.parse(payload)
-
-        if (isOllama) {
-          // Ollama format: { message: { role, content }, done }
-          if (chunk.message?.content) {
-            yield { type: 'text', content: chunk.message.content }
-          }
-          if (chunk.done) return
-        } else {
-          // OpenAI format
-          const delta = chunk.choices?.[0]?.delta
-          if (!delta) continue
-
-          if (delta.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index as number
-              if (!toolCallsAccum[idx]) {
-                toolCallsAccum[idx] = { id: '', function: { name: '', arguments: '' } }
-              }
-              if (tc.id) toolCallsAccum[idx].id = tc.id
-              if (tc.function) {
-                if (tc.function.name) toolCallsAccum[idx].function.name += tc.function.name
-                if (tc.function.arguments) toolCallsAccum[idx].function.arguments += tc.function.arguments
-              }
-            }
-          }
-          if (delta.content) {
-            yield { type: 'text', content: delta.content }
-          }
-          if (chunk.choices?.[0]?.finish_reason === 'tool_calls') {
-            finishedToolCalls = true
-          }
-        }
-      } catch {
-        // skip malformed chunks
+      // Accept "data:" and "data: " — some providers omit the space.
+      // Multi-line data fields are joined per the SSE spec.
+      if (line.startsWith('data:')) {
+        const piece = line.slice(5)
+        dataField = dataField ? dataField + '\n' + piece : piece
       }
+      // event:/id:/retry: fields are irrelevant here
     }
+
+    // [DONE] may arrive without a trailing blank line; stop early.
+    if (dataField.trim() === '[DONE]') break
   }
+
+  // Flush any pending event left in the buffer.
+  yield* flushEvent()
 
   if (finishedToolCalls) {
     yield { type: 'tool_calls_complete', tool_calls: Object.values(toolCallsAccum) }
@@ -555,22 +533,30 @@ async function executeToolCalls(
     })),
   })
 
-  const results: ToolResult[] = []
-  for (const tc of toolCalls) {
-    try {
-      const args = JSON.parse(tc.function.arguments || '{}')
-      const result = await callTool(tc.function.name, args)
-      const content = JSON.stringify(result)
-      history.push({ role: 'tool', toolCallId: tc.id, content })
-      results.push({ id: tc.id, name: tc.function.name, result, error: null })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      history.push({ role: 'tool', toolCallId: tc.id, content: 'Error: ' + msg })
-      results.push({ id: tc.id, name: tc.function.name, result: null, error: msg })
-    }
+  // Run calls concurrently — they are independent reads/writes. Results are
+  // appended to history in original call order so each id pairs correctly.
+  const settled = await Promise.all(
+    toolCalls.map(async (tc): Promise<ToolResult> => {
+      try {
+        const args = JSON.parse(tc.function.arguments || '{}')
+        const result = await callTool(tc.function.name, args)
+        return { id: tc.id, name: tc.function.name, result, error: null }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        return { id: tc.id, name: tc.function.name, result: null, error: msg }
+      }
+    }),
+  )
+
+  for (const r of settled) {
+    history.push({
+      role: 'tool',
+      toolCallId: r.id,
+      content: r.error ? 'Error: ' + r.error : JSON.stringify(r.result ?? null),
+    })
   }
 
-  return results
+  return settled
 }
 
 export const AIOrchestrator = { ask, executeToolCalls, TOOLS }

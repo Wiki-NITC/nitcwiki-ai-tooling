@@ -506,3 +506,16 @@ a:hover { text-decoration: underline; }
 }
 .markdown h1, .markdown h2, .markdown h3 { margin: 12px 0 6px; }
 .markdown a { color: var(--primary); }
+
+/* Model reasoning preview (thinking models like gemma4) */
+.thinking {
+  color: var(--text-secondary);
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+  margin: 0;
+}
