@@ -250,6 +250,97 @@ export const WikiAPI = {
     return data.parse?.text?.['*'] || null
   },
 
+  async searchPagesByPrefix(prefix: string, limit = 50) {
+    const data = await api({
+      action: 'query',
+      list: 'allpages',
+      apprefix: prefix,
+      aplimit: limit,
+    })
+    return data.query?.allpages || []
+  },
+
+  async getPages(titles: string[]) {
+    const data = await api({
+      action: 'query',
+      titles: titles.slice(0, 50).join('|'),
+      prop: 'extracts|info',
+      explaintext: '',
+      exintro: '',
+      inprop: 'url',
+    })
+    return Object.values(data.query?.pages || {})
+  },
+
+  async getRevision(revId: number) {
+    const data = await api({
+      action: 'query',
+      revids: String(revId),
+      prop: 'revisions',
+      rvprop: 'ids|timestamp|user|comment|content',
+    })
+    const pages = data.query?.pages || {}
+    const id = Object.keys(pages)[0]
+    if (!id || id === '-1') return null
+    return pages[id]
+  },
+
+  async comparePages(
+    fromRev?: number,
+    toRev?: number,
+    fromTitle?: string,
+    toTitle?: string,
+  ) {
+    const params: Record<string, string | number> = {
+      action: 'compare',
+      prop: 'diff|size|user|comment|timestamp',
+    }
+    if (fromRev != null && toRev != null) {
+      params.fromrev = fromRev
+      params.torev = toRev
+    } else if (fromTitle && toTitle) {
+      params.fromtitle = fromTitle
+      params.totitle = toTitle
+    } else {
+      throw new Error('Provide either from_rev + to_rev or from_title + to_title')
+    }
+    const data = await api(params)
+    if (data.error) throw new Error(data.error.info || data.error.code)
+    return data.compare
+  },
+
+  async whoami() {
+    // Report the session identity; log in first so bot credentials are reflected.
+    try {
+      await ensureLogin()
+    } catch {
+      // fall through — anonymous identity is still useful output
+    }
+    const data = await corsApi(
+      { action: 'query', meta: 'userinfo', uiprop: 'groups|rights' },
+      'GET',
+    )
+    return data.query?.userinfo
+  },
+
+  async cargoListTables() {
+    const data = await api({ action: 'cargotables' })
+    if (data.error) throw new Error(data.error.info || data.error.code)
+    return data.cargotables || []
+  },
+
+  async cargoDescribeTable(table: string) {
+    const data = await api({ action: 'cargoschema', table })
+    if (data.error) throw new Error(data.error.info || data.error.code)
+    return data.cargoschema || null
+  },
+
+  async smwQuery(query: string, limit = 20) {
+    const data = await api({ action: 'ask', query: query + '|limit=' + limit })
+    if (data.error) throw new Error(data.error.info || data.error.code)
+    return data.query?.results || {}
+  },
+
   // ---- Writes (require bot credentials + wiki-side CORS config, see §4) ----
 
   async editPage(title: string, text: string, summary?: string) {
@@ -301,6 +392,17 @@ export const WikiAPI = {
       token,
       movetalk: '1',
       movesubpages: '1',
+    })
+  },
+
+  async undeletePage(title: string, reason?: string) {
+    await ensureLogin()
+    const token = await getToken('csrf')
+    return postEdit({
+      action: 'undelete',
+      title,
+      reason: reason || 'No reason given',
+      token,
     })
   },
 }

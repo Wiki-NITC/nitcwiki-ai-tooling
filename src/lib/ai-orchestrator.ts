@@ -114,6 +114,61 @@ const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: 'search_page_by_prefix',
+    description: 'Find wiki pages whose titles begin with a given prefix.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prefix: { type: 'string', description: 'Title prefix to search for' },
+        limit: { type: 'number', description: 'Maximum results', default: 50 },
+      },
+      required: ['prefix'],
+    },
+  },
+  {
+    name: 'get_pages',
+    description: 'Fetch multiple wiki pages (up to 50) in one call. Returns intro extracts per page.',
+    parameters: {
+      type: 'object',
+      properties: {
+        titles: { type: 'string', description: 'Comma-separated page titles' },
+      },
+      required: ['titles'],
+    },
+  },
+  {
+    name: 'get_revision',
+    description: 'Fetch a specific page revision by its revision ID, including the wikitext content of that revision.',
+    parameters: {
+      type: 'object',
+      properties: {
+        rev_id: { type: 'number', description: 'Numeric revision ID' },
+      },
+      required: ['rev_id'],
+    },
+  },
+  {
+    name: 'compare_pages',
+    description: 'Diff two revisions (by revision IDs) or two pages (by titles). Returns the difference.',
+    parameters: {
+      type: 'object',
+      properties: {
+        from_rev: { type: 'number', description: 'Base revision ID' },
+        to_rev: { type: 'number', description: 'Target revision ID' },
+        from_title: { type: 'string', description: 'Base page title (used when revisions are not given)' },
+        to_title: { type: 'string', description: 'Target page title (used when revisions are not given)' },
+      },
+    },
+  },
+  {
+    name: 'whoami',
+    description: 'Report the identity the app is authenticated as on the wiki — username, groups, and rights. Reports anonymous if login is not configured or failed.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
     name: 'parse_wikitext',
     description: 'Preview wikitext by rendering it to HTML. Useful for testing templates or formatting before saving.',
     parameters: {
@@ -122,6 +177,25 @@ const TOOLS: ToolDef[] = [
         wikitext: { type: 'string', description: 'Wikitext to render' },
       },
       required: ['wikitext'],
+    },
+  },
+  {
+    name: 'cargo_list_tables',
+    description: 'List Cargo database tables defined on the wiki.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'cargo_describe_table',
+    description: 'Describe a Cargo table — its fields and their types. Use before cargo_query to learn the schema.',
+    parameters: {
+      type: 'object',
+      properties: {
+        table: { type: 'string', description: 'Cargo table name' },
+      },
+      required: ['table'],
     },
   },
   {
@@ -201,9 +275,35 @@ const TOOLS: ToolDef[] = [
       required: ['from_title', 'to_title'],
     },
   },
+  {
+    name: 'smw_query',
+    description: 'Run a Semantic MediaWiki #ask query against the wiki (e.g. [[Category:Events]][[Year::2026]]|?Has date).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'SMW query string with conditions and printouts' },
+        limit: { type: 'number', description: 'Maximum results', default: 20 },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'undelete_page',
+    description: 'Restore a deleted wiki page. Requires undelete permission on the bot account configured in settings.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Wiki page title to restore' },
+        reason: { type: 'string', description: 'Reason for restoring the page' },
+      },
+      required: ['title'],
+    },
+  },
 ]
 
-async function callTool(name: string, args: any): Promise<any> {
+async function callTool(rawName: string, args: any): Promise<any> {
+  // Accept MCP-style hyphenated names (compare-pages) as well as snake_case.
+  const name = rawName.replace(/-/g, '_')
   switch (name) {
     case 'wiki_search':
     case 'search_wiki': {
@@ -232,6 +332,26 @@ async function callTool(name: string, args: any): Promise<any> {
       return await WikiAPI.getFileInfo(args.title)
     case 'parse_wikitext':
       return await WikiAPI.parseWikitext(args.wikitext)
+    case 'search_page_by_prefix':
+      return await WikiAPI.searchPagesByPrefix(args.prefix, args.limit || 50)
+    case 'get_pages':
+      return await WikiAPI.getPages(
+        String(args.titles).split(',').map((t: string) => t.trim()).filter(Boolean),
+      )
+    case 'get_revision':
+      return await WikiAPI.getRevision(args.rev_id ?? args.revid)
+    case 'compare_pages':
+      return await WikiAPI.comparePages(args.from_rev, args.to_rev, args.from_title, args.to_title)
+    case 'whoami':
+      return await WikiAPI.whoami()
+    case 'cargo_list_tables':
+      return await WikiAPI.cargoListTables()
+    case 'cargo_describe_table':
+      return await WikiAPI.cargoDescribeTable(args.table)
+    case 'smw_query':
+      return await WikiAPI.smwQuery(args.query, args.limit || 20)
+    case 'undelete_page':
+      return await WikiAPI.undeletePage(args.title, args.reason)
     case 'cargo_query':
       return await WikiAPI.cargoQuery(args.tables, args.fields, args.where_clause, args.order_by)
     case 'list_category':
@@ -258,7 +378,8 @@ You help students, faculty, and staff find information about:
 - Campus places (hostels, buildings, labs)
 - How-to guides and policies
 
-Available tools: wiki_search, get_page, get_page_wikitext, get_page_history, get_links_here, get_recent_changes, get_site_info, get_file_info, parse_wikitext, cargo_query, list_category, edit_page, create_page, delete_page, move_page. Use ONLY these exact tool names.
+Available tools: wiki_search, get_page, get_pages, get_page_wikitext, get_revision, get_page_history, compare_pages, get_links_here, get_recent_changes, get_site_info, get_file_info, whoami, parse_wikitext, search_page_by_prefix, list_category, cargo_list_tables, cargo_describe_table, cargo_query, smw_query, edit_page, create_page, delete_page, move_page, undelete_page. Use ONLY these exact tool names.
+Before a cargo_query, use cargo_list_tables and cargo_describe_table to learn the table schema. Use smw_query for Semantic MediaWiki data.
 For reads: search, then call get_page or get_page_wikitext on the most relevant page to read its full content before answering.
 For writes (edit_page, create_page, delete_page, move_page): first read the page, make your change, then call the write tool. Confirm the result.
 Always cite the wiki page title as your source. If a search returns no results, try different terms. If you cannot find information, say so honestly.`
@@ -272,7 +393,11 @@ function buildMessages(history: HistoryMsg[], isOllama: boolean) {
     if (m.role === 'user') msgs.push({ role: 'user', content: m.content })
     else if (m.role === 'assistant') {
       if (m.toolCalls) {
-        msgs.push({ role: 'assistant', content: null, tool_calls: m.toolCalls })
+        msgs.push({
+          role: 'assistant',
+          content: null,
+          tool_calls: m.toolCalls.map((tc) => ({ ...tc, type: 'function' })),
+        })
       } else {
         msgs.push({ role: 'assistant', content: m.content })
       }
