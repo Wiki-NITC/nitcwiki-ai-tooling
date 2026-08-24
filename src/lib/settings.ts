@@ -7,7 +7,6 @@ export interface SettingsData {
   botUsername: string
   botPassword: string
   theme: Theme
-  ollamaMode: boolean
 }
 
 const DEFAULTS: SettingsData = {
@@ -17,7 +16,6 @@ const DEFAULTS: SettingsData = {
   botUsername: '',
   botPassword: '',
   theme: 'system',
-  ollamaMode: false,
 }
 
 const PREFIX = 'wiki_pwa_'

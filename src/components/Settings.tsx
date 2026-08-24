@@ -48,17 +48,11 @@ export default function SettingsView() {
             onInput={(e) => update('model', (e.currentTarget as HTMLInputElement).value.trim())}
           />
         </label>
-        <label class="checkbox-label">
-          <input
-            type="checkbox"
-            checked={s.ollamaMode}
-            onChange={(e) => update('ollamaMode', (e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>Ollama mode (use /api/chat instead of /v1)</span>
-        </label>
         <p class="hint">
-          OpenRouter, Groq, and local Ollama work directly from the browser. Providers
-          without CORS support (e.g. NVIDIA NIM) aren't usable in this build — requests go
+          Works with any OpenAI-compatible provider. For local models run
+          <code> ollama serve </code> and set the base URL to
+          <code> http://localhost:11434/v1 </code> — tool calling works there too.
+          Providers without CORS support aren't usable in this build; requests go
           straight from your browser to the provider.
         </p>
       </section>
